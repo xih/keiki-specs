@@ -1,0 +1,74 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Weights Viz",
+    "version": "2026-12-05",
+    "description": "Runs one prompt through HuggingFaceTB/SmolLM2-360M-Instruct, takes 12 SGD steps on the conversation, and renders how every q/k/v/o/gate/up/down matrix in all 32 layers moved as a 10-second heatmap video. Returns a card URL whose og:video tags make iMessage show the video preview. Takes about 20-60 s."
+  },
+  "servers": [ { "url": "https://keiki-weights-viz.fly.dev" } ],
+  "security": [ { "bearer": [] } ],
+  "paths": {
+    "/v1/visualize": {
+      "post": {
+        "operationId": "visualizePromptWeights",
+        "summary": "Show how a prompt changes the model's weights, as a video card",
+        "description": "Pass the user's prompt verbatim. Send the returned card_url to the user on its own line so the messaging app shows the video preview; add at most one short line with the model's reply or the biggest change.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["prompt"],
+                "properties": {
+                  "prompt": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "The user's prompt, verbatim" }
+                }
+              },
+              "example": { "prompt": "Write a haiku about debugging at 3am" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "card_url": { "type": "string", "description": "Send this link; its preview is the video" },
+                    "video_url": { "type": "string" },
+                    "image_url": { "type": "string" },
+                    "report_url": { "type": "string" },
+                    "reply": { "type": "string", "description": "SmolLM2's answer to the prompt" },
+                    "loss_start": { "type": "number" },
+                    "loss_end": { "type": "number" },
+                    "top_changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "module": { "type": "string" },
+                          "layer": { "type": "integer" },
+                          "change": { "type": "number" }
+                        }
+                      }
+                    },
+                    "seconds": { "type": "number" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Bad token" },
+          "422": { "description": "Prompt missing or longer than 2000 characters" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": { "type": "http", "scheme": "bearer", "description": "WEIGHTS_VIZ_TOKEN" }
+    }
+  }
+}

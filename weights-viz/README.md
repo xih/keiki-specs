@@ -1,0 +1,17 @@
+# Weights viz
+
+Text Keiki a prompt and get back a link whose preview is a 10-second heatmap video of how that prompt moves a model's weights.
+
+1. **Inference:** [`HuggingFaceTB/SmolLM2-360M-Instruct`](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct) answers the prompt. It's Hugging Face's own model, Apache-2.0.
+2. **Training:** 12 plain SGD steps (lr 3e-3, gradient clipping at 1.0) on the conversation, i.e. the prompt plus the model's answer.
+3. **Measurement:** after each step, ‖W_k − W_0‖ for every q/k/v/o/gate/up/down matrix in all 32 layers. W_0 is read back from the original safetensors file.
+4. **Rendering:** PIL frames, then H.264. The colour scale tops out at the 98th percentile with gamma 0.6, using the purple-to-orange palette.
+5. **Output:** `card.html` with `og:video`, `og:image` and a refresh to `report.html`.
+
+Runs on Fly (`keiki-weights-viz`, a performance-4x machine with 8 GB in sjc). It stops when idle and starts on the next request. Outputs live on the `viz_data` volume. A warm call takes about 25 s; a cold one about 50 s.
+
+| | |
+|---|---|
+| Spec for Keiki | `weights-viz-openapi3.json`. Use the header `Authorization: Bearer {{secret.WEIGHTS_VIZ_TOKEN}}` |
+| Deploy | `fly deploy --remote-only --depot=false`. Depot's push timed out on the torch layer. Before deploying, copy `ABCDiatypeVariable-Regular.ttf` into `fonts/`; it's a local trial font and isn't in git. |
+| Local test | `uv run --with-requirements requirements.txt --with torch python local_test.py "<prompt>" <out_dir>` |
