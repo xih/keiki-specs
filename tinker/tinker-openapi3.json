@@ -1,0 +1,325 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Tinker",
+    "version": "2026-12-05",
+    "description": "Thinking Machines Tinker: chat with base models and your own fine-tuned checkpoints, and look up training runs and checkpoints. Read and sample only; training runs are launched in a Daytona sandbox with the Tinker Python SDK. One header authenticates everything: X-API-Key: <TINKER_API_KEY>. Paths under /api/v1 are the endpoints the official SDK calls (not a documented public REST API); /oai/api/v1 is Tinker's documented OpenAI-compatible endpoint (beta). All shapes were checked against the live API on 2026-12-05."
+  },
+  "servers": [
+    { "url": "https://tinker.thinkingmachines.dev/services/tinker-prod" }
+  ],
+  "security": [ { "apiKey": [] } ],
+  "tags": [
+    { "name": "Sample", "description": "Talk to a model" },
+    { "name": "Runs", "description": "Training runs and checkpoints" }
+  ],
+  "paths": {
+    "/oai/api/v1/chat/completions": {
+      "post": {
+        "operationId": "chatWithModel",
+        "tags": ["Sample"],
+        "summary": "Chat with a base model or a fine-tuned checkpoint",
+        "description": "OpenAI-compatible chat completion. `model` is either a base model name (use the `:peft:<context>` form from listBaseModels, e.g. thinkingmachines/Inkling-2-Mini:peft:65536:free) or a sampler checkpoint path (tinker://<run>/sampler_weights/<name>, from listSampleableModels). Reasoning models spend tokens on `reasoning_content` first: use max_tokens >= 300 and reasoning_effort \"low\" for short answers, otherwise `content` can come back null with finish_reason \"length\".",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ChatRequest" },
+              "example": {
+                "model": "tinker://3e0c6005-d7cf-593c-9a8a-bbf30bf103f9:train:0/sampler_weights/epoch-03",
+                "messages": [ { "role": "user", "content": "Say hi in 3 words" } ],
+                "max_tokens": 300,
+                "reasoning_effort": "low"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Completion",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatResponse" } } }
+          },
+          "4XX": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/oai/api/v1/models": {
+      "get": {
+        "operationId": "listSampleableModels",
+        "tags": ["Sample"],
+        "summary": "List your checkpoints that can be chatted with",
+        "description": "Returns every sampler checkpoint you own as an OpenAI model entry. `id` is the tinker:// path to pass as `model` to chatWithModel.",
+        "responses": {
+          "200": {
+            "description": "Models",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ModelList" } } }
+          },
+          "4XX": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/get_server_capabilities": {
+      "get": {
+        "operationId": "listBaseModels",
+        "tags": ["Sample"],
+        "summary": "List base models Tinker can train and sample",
+        "responses": {
+          "200": {
+            "description": "Supported models",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServerCapabilities" } } }
+          },
+          "4XX": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/training_runs": {
+      "get": {
+        "operationId": "listTrainingRuns",
+        "tags": ["Runs"],
+        "summary": "List training runs, newest first",
+        "parameters": [
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/offset" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Training runs",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrainingRunList" } } }
+          },
+          "4XX": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/training_runs/{trainingRunId}": {
+      "get": {
+        "operationId": "getTrainingRun",
+        "tags": ["Runs"],
+        "summary": "Get one training run, including its latest checkpoints",
+        "parameters": [ { "$ref": "#/components/parameters/trainingRunId" } ],
+        "responses": {
+          "200": {
+            "description": "Training run",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrainingRun" } } }
+          },
+          "4XX": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/training_runs/{trainingRunId}/checkpoints": {
+      "get": {
+        "operationId": "listRunCheckpoints",
+        "tags": ["Runs"],
+        "summary": "List the checkpoints of one training run",
+        "parameters": [ { "$ref": "#/components/parameters/trainingRunId" } ],
+        "responses": {
+          "200": {
+            "description": "Checkpoints",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckpointList" } } }
+          },
+          "4XX": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/checkpoints": {
+      "get": {
+        "operationId": "listCheckpoints",
+        "tags": ["Runs"],
+        "summary": "List all your checkpoints across runs, newest first",
+        "description": "checkpoint_type \"sampler\" can be chatted with (pass tinker_path to chatWithModel); \"training\" holds optimizer state for resuming training.",
+        "parameters": [
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/offset" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Checkpoints",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckpointList" } } }
+          },
+          "4XX": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Tinker API key (tml-...). The /api/v1 paths reject Authorization: Bearer with 401; X-API-Key works on every path."
+      }
+    },
+    "parameters": {
+      "trainingRunId": {
+        "name": "trainingRunId",
+        "in": "path",
+        "required": true,
+        "description": "Training run ID, e.g. 3e0c6005-d7cf-593c-9a8a-bbf30bf103f9:train:0 (the part of a tinker:// path before the first slash)",
+        "schema": { "type": "string" }
+      },
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "Page size",
+        "schema": { "type": "integer", "default": 20, "minimum": 1, "maximum": 100 }
+      },
+      "offset": {
+        "name": "offset",
+        "in": "query",
+        "description": "Number of items to skip",
+        "schema": { "type": "integer", "default": 0, "minimum": 0 }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "Error, e.g. 401 bad key, 404 unknown run, 402 billing paused, 429 rate limited, 400 model not sampleable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": { "detail": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Message": {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {
+          "role": { "type": "string", "enum": ["system", "user", "assistant"] },
+          "content": { "type": "string" }
+        }
+      },
+      "ChatRequest": {
+        "type": "object",
+        "required": ["model", "messages"],
+        "properties": {
+          "model": { "type": "string", "description": "Base model name or tinker:// sampler checkpoint path" },
+          "messages": { "type": "array", "items": { "$ref": "#/components/schemas/Message" } },
+          "max_tokens": { "type": "integer", "default": 512 },
+          "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+          "top_p": { "type": "number" },
+          "top_k": { "type": "integer", "description": "Tinker extension, top level of the body" },
+          "reasoning_effort": { "type": "string", "enum": ["low", "medium", "high"], "description": "Tinker extension for reasoning models" },
+          "stop": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "ChatResponse": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "model": { "type": "string" },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": { "type": "integer" },
+                "finish_reason": { "type": "string", "description": "stop, or length when max_tokens ran out" },
+                "message": {
+                  "type": "object",
+                  "properties": {
+                    "role": { "type": "string" },
+                    "content": { "type": "string", "nullable": true, "description": "The answer. Null when max_tokens ran out during reasoning." },
+                    "reasoning_content": { "type": "string", "nullable": true }
+                  }
+                }
+              }
+            }
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "prompt_tokens": { "type": "integer" },
+              "completion_tokens": { "type": "integer" },
+              "total_tokens": { "type": "integer" }
+            }
+          }
+        }
+      },
+      "ModelList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string", "description": "tinker:// sampler path" },
+                "base_model": { "type": "string" },
+                "created": { "type": "integer", "description": "Unix seconds" }
+              }
+            }
+          }
+        }
+      },
+      "ServerCapabilities": {
+        "type": "object",
+        "properties": {
+          "supported_models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "model_name": { "type": "string" },
+                "max_context_length": { "type": "integer" },
+                "trainable": { "type": "boolean" },
+                "sampleable": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "Cursor": {
+        "type": "object",
+        "properties": {
+          "offset": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "total_count": { "type": "integer" }
+        }
+      },
+      "Checkpoint": {
+        "type": "object",
+        "properties": {
+          "checkpoint_id": { "type": "string", "example": "sampler_weights/epoch-03" },
+          "checkpoint_type": { "type": "string", "enum": ["sampler", "training"] },
+          "tinker_path": { "type": "string", "example": "tinker://3e0c6005-d7cf-593c-9a8a-bbf30bf103f9:train:0/sampler_weights/epoch-03" },
+          "base_model": { "type": "string" },
+          "time": { "type": "string", "format": "date-time" },
+          "size_bytes": { "type": "integer" },
+          "public": { "type": "boolean" },
+          "expires_at": { "type": "string", "format": "date-time", "nullable": true }
+        }
+      },
+      "CheckpointList": {
+        "type": "object",
+        "properties": {
+          "checkpoints": { "type": "array", "items": { "$ref": "#/components/schemas/Checkpoint" } },
+          "cursor": { "$ref": "#/components/schemas/Cursor" }
+        }
+      },
+      "TrainingRun": {
+        "type": "object",
+        "properties": {
+          "training_run_id": { "type": "string" },
+          "base_model": { "type": "string" },
+          "is_lora": { "type": "boolean" },
+          "lora_rank": { "type": "integer" },
+          "last_request_time": { "type": "string", "format": "date-time", "description": "Recent = the run is probably still training" },
+          "last_checkpoint": { "allOf": [ { "$ref": "#/components/schemas/Checkpoint" } ], "type": "object", "nullable": true },
+          "last_sampler_checkpoint": { "allOf": [ { "$ref": "#/components/schemas/Checkpoint" } ], "type": "object", "nullable": true },
+          "corrupted": { "type": "boolean" }
+        }
+      },
+      "TrainingRunList": {
+        "type": "object",
+        "properties": {
+          "training_runs": { "type": "array", "items": { "$ref": "#/components/schemas/TrainingRun" } },
+          "cursor": { "$ref": "#/components/schemas/Cursor" }
+        }
+      }
+    }
+  }
+}
