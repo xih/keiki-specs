@@ -36,7 +36,7 @@ iMessage ─► Keiki agent ─┬─ Tinker service (X-API-Key) ─► tinker.t
 | # | Step | Time | Done when |
 |---|---|---|---|
 | 1 | ✅ Done 2026-12-05: `TINKER_API_KEY_KEIKI` (a key just for Keiki) saved in Infisical and pushed to Keiki (§2.1) | 5 min | `PUT …/secrets/TINKER_API_KEY_KEIKI` returned `{"status":"stored"}` |
-| 2 | Import the raw URL of `tinker/tinker-openapi3.json` from this repo into Keiki as **Tinker**. Auth: Static headers, `X-API-Key` = `{{TINKER_API_KEY_KEIKI}}`. Bind the secret to host `tinker.thinkingmachines.dev` | 15 min | Tool list shows 7 operations |
+| 2 | Import the raw URL of `tinker/tinker-openapi3.json` from this repo into Keiki as **Tinker**. Auth: Static headers, `X-API-Key` = `{{secret.TINKER_API_KEY_KEIKI}}` (Keiki rejects plain `{{NAME}}` with "use {{secret.NAME}}"). **Don't** bind this secret to a host (see Status) | 15 min | Tool list shows 7 operations |
 | 3 | Text "list my tinker checkpoints", then "chat with my latest checkpoint: say hi" | 15 min | Real checkpoint IDs, then an answer |
 | 4 | Get the Tinker key into the sandbox (§2.2). **This is the one real risk; test it first** | 30 min | `runCommand "test -n \"$TINKER_API_KEY\" && echo ok"` prints `ok` |
 | 5 | Add the agent instructions (§3) to the system prompt | 15 min | — |
@@ -52,7 +52,7 @@ infisical run --projectId f5257982-1e7c-4409-bba5-f07d558b5241 --env dev -- sh -
 ```
 
 ### 2.2 Getting the key into the sandbox (pick the first that works)
-1. **Placeholder in the createSandbox body.** Pass `env: {"TINKER_API_KEY": "{{TINKER_API_KEY_KEIKI}}"}`. **[unverified]** This only works if Keiki substitutes secrets in request *bodies* to `app.daytona.io` as well as in headers. Test: create the sandbox, then `runCommand 'echo ${#TINKER_API_KEY}'`. A length of 73 (the real key) means it worked. The literal `{{TINKER_API_KEY_KEIKI}}` (24 characters) means it didn't.
+1. **Placeholder in the createSandbox body.** Pass `env: {"TINKER_API_KEY": "{{secret.TINKER_API_KEY_KEIKI}}"}`. **[unverified]** This only works if Keiki substitutes secrets in request *bodies* to `app.daytona.io` as well as in headers. Test: create the sandbox, then `runCommand 'echo ${#TINKER_API_KEY}'`. A length of 73 (the real key) means it worked. The literal `{{TINKER_API_KEY_KEIKI}}` (24 characters) means it didn't.
 2. **Daytona volume (fallback, verified Daytona feature).** From your Mac, create a volume `keiki-secrets` once and write `tinker.env` into it with `TINKER_API_KEY=<value of TINKER_API_KEY_KEIKI>` from Infisical. Then have `createSandbox` mount it: `volumes: [{"volumeId": "<id>", "mountPath": "/secrets"}]`. Recipes start with `set -a; . /secrets/tinker.env; set +a`.
    * Trade-off: the agent can `cat` the file. Treat the sandbox as able to read the key. That is why Keiki gets its own key, `TINKER_API_KEY_KEIKI`, which you can revoke on its own.
 3. **Ask Keiki** whether it can inject secrets as sandbox env vars natively (the same open question as #4 in the Daytona doc).
@@ -71,7 +71,7 @@ Talking to models (Tinker service):
 
 Training (Daytona Live View service):
 1. createSandbox with labels {"owner":"keiki","job":"tinker"}, cpu 2, memory 4, autoStopInterval 0,
-   ttlMinutes 180, autoDeleteInterval 0, env {"TINKER_API_KEY":"{{TINKER_API_KEY_KEIKI}}"} (or the volume from setup).
+   ttlMinutes 180, autoDeleteInterval 0, env {"TINKER_API_KEY":"{{secret.TINKER_API_KEY_KEIKI}}"} (or the volume from setup).
    Poll getSandbox until "started".
 2. runCommand (timeout 600): "pip install -q tinker tinker-cookbook && mkdir -p /root/runs"
 3. runCommand: "cd /root/runs && nohup python -m <RECIPE> <ARGS> log_path=/root/runs/<NAME> > /root/runs/<NAME>.log 2>&1 &"
@@ -118,3 +118,21 @@ Left out on purpose:
 * **Daytona idle stop.** `autoStopInterval 0` is used because a background process may not count as activity **[unverified]**. `ttlMinutes 180` is the hard cost cap. Runs longer than 3 h need a larger TTL.
 * **Costs.** Qwen3.5-4B and 9B are cheap per token. Free `Inkling-2-Mini:free` models can be trained, but its base ID can't be sampled; use the `:peft:65536:free` name. Several models retire on Dec 14, 2026 (Qwen3-8B, gpt-oss-20b, Inkling); don't make them the default.
 * **Internal routes.** The `/api/v1/*` routes come from the SDK source and could change without notice. `/oai/api/v1` is documented (beta).
+
+## Status (2026-12-05, set up through Keiki's web-app API)
+
+**Done and verified:**
+* Service **Tinker** is on agent *Dennis portfolio agent* (`4853b000-…`): connected, 7 tools, header `X-API-Key: {{secret.TINKER_API_KEY_KEIKI}}`, default permission allow.
+* The agent's system prompt has a Tinker section plus a routing rule at the top. Without the rule, Keiki's front agent answered "chat with my latest checkpoint: say hi" itself instead of delegating to the worker.
+* Agent turns through `POST https://onkeiki.com/api/v1/openai/chat/completions`:
+  * "list my tinker checkpoints" listed the real checkpoints.
+  * "chat with my latest checkpoint: say hi in 3 words" made the worker call `runs.listCheckpoints` and then `sample.chatWithModel` on `…/sampler_weights/epoch-03`, which replied "Hi there friend".
+
+**Learned:**
+* **Host binding breaks the service.** Binding `TINKER_API_KEY_KEIKI` to a host (`PUT /api/v1/developer/secrets/<name>/proxy` with body `{"proxy":{"host":"…"}}`) makes the service fail with "Secret … is host-bound and can't be sent as an MCP header". Service headers are added on Keiki's side and the model never sees them, so leave this secret unbound (`{"proxy":null}`). Use a *second*, host-bound secret only for sandbox env vars.
+* **Daytona blocks Tinker.** From a Daytona sandbox on this account, `tinker.thinkingmachines.dev` fails with `Connection reset by peer`, while PyPI and Hugging Face return 200. The account's network tier only allows developer sites, so **the training half can't run in Daytona until Tinker is allowlisted or the tier is upgraded.**
+* **No shell in Keiki.** Keiki's worker has no shell, only service calls (`mcp_execute`), so it can't run the Tinker SDK itself either.
+
+**Training: next options**
+1. Ask Daytona support to allowlist `tinker.thinkingmachines.dev`, or move to an unrestricted tier. Then §2.2 and §3 work as written.
+2. Run a small launcher API on a box that can reach Tinker (Mac mini, Modal, Fly) with `POST /jobs` (recipe, model, max_steps) and `GET /jobs/{id}` (step, loss, final tinker:// path). Import its spec as a third service. Estimated 1.5 h.
