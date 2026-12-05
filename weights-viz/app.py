@@ -261,7 +261,7 @@ def activations(req: ActivationsRequest, authorization: str = Header(default="")
     }
 
 
-@app.get("/r/{run_id}/{name}")
+@app.api_route("/r/{run_id}/{name}", methods=["GET", "HEAD"])  # link-preview fetchers send HEAD first
 def files(run_id: str, name: str):
     if name not in FILES or not run_id.replace("-", "").replace("_", "").isalnum():
         raise HTTPException(404)
