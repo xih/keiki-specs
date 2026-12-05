@@ -15,3 +15,10 @@ Runs on Fly (`keiki-weights-viz`, a performance-4x machine with 8 GB in sjc). It
 | Spec for Keiki | `weights-viz-openapi3.json`. Use the header `Authorization: Bearer {{secret.WEIGHTS_VIZ_TOKEN}}` |
 | Deploy | `fly deploy --remote-only --depot=false`. Depot's push timed out on the torch layer. Before deploying, copy `ABCDiatypeVariable-Regular.ttf` into `fonts/`; it's a local trial font and isn't in git. |
 | Local test | `uv run --with-requirements requirements.txt --with torch python local_test.py "<prompt>" <out_dir>` |
+
+## Keiki wiring (agent "Dennis portfolio agent")
+- Service **Weights Viz**: imports this spec, uses the header `Authorization: Bearer {{secret.WEIGHTS_VIZ_TOKEN}}`, default permission allow.
+- Trigger: text `weights: <prompt>`.
+- Routing: the system prompt's first rule tells Keiki's front agent to forward the *whole* message, `weights:` prefix included, to the worker. When it stripped the prefix, the worker just answered the question and never called the tool.
+- Reply: the card URL alone on the first line, so iMessage builds the preview, then one short line.
+- Verified on 2026-12-05 through `POST /api/v1/openai/chat/completions` with two prompts, plus a regression check of the Tinker chat.
