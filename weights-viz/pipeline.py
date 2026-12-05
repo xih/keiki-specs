@@ -38,6 +38,22 @@ def _name(layer, module):
     return f"model.layers.{layer}.{PARENT[module]}.{module}.weight"
 
 
+def _reset(s, targets):
+    """Put the published weights back (a weights run leaves the copy in memory trained)."""
+    torch, original = s["torch"], s["original"]
+    with torch.no_grad():
+        for row, m in zip(targets, MODULES):
+            for l, p in enumerate(row):
+                p.copy_(original.get_tensor(_name(l, m)).to(p.dtype))
+                p.requires_grad_(False)
+
+
+def _targets(model):
+    params = dict(model.named_parameters())
+    n_layers = model.config.num_hidden_layers
+    return [[params[_name(l, m)] for l in range(n_layers)] for m in MODULES]
+
+
 def run(prompt: str, steps: int = 12, lr: float = 3e-3, max_new_tokens: int = 64) -> dict:
     with _lock:
         s = _load()
@@ -46,11 +62,7 @@ def run(prompt: str, steps: int = 12, lr: float = 3e-3, max_new_tokens: int = 64
         params = dict(model.named_parameters())
         targets = [[params[_name(l, m)] for l in range(n_layers)] for m in MODULES]
 
-        # Always start from the published weights.
-        with torch.no_grad():
-            for row, m in zip(targets, MODULES):
-                for l, p in enumerate(row):
-                    p.copy_(original.get_tensor(_name(l, m)).to(p.dtype))
+        _reset(s, targets)
 
         model.eval()
         chat = [{"role": "user", "content": prompt}]
@@ -95,4 +107,94 @@ def run(prompt: str, steps: int = 12, lr: float = 3e-3, max_new_tokens: int = 64
             "model": MODEL_ID, "prompt": prompt, "reply": reply, "steps": steps, "lr": lr,
             "tokens": int(ids.shape[1]), "modules": MODULES, "losses": losses,
             "grids": np.stack(grids).tolist(),
+        }
+
+
+MARKER = "\u0000PROMPT\u0000"
+CANDIDATES_PER_TOKEN = 40
+
+
+def _token_label(tok, i):
+    text = tok.decode([i])
+    text = text.replace("\n", "\\n").replace("\t", "\\t")
+    return text.strip() or "space"
+
+
+def run_activations(prompt: str) -> dict:
+    """One forward pass (inference only) on the prompt inside the chat template.
+
+    Records, for the prompt's own tokens:
+      layer_token[l][t]  ||MLP output|| of layer l at token t (how much that layer writes for the word)
+      neurons            the MLP neurons (input to down_proj) that fire hardest, and on which words
+      running            for each token t, the top neurons over tokens <= t (for the live panel)
+    """
+    with _lock:
+        s = _load()
+        torch, tok, model = s["torch"], s["tok"], s["model"]
+        _reset(s, _targets(model))
+        model.eval()
+
+        text = tok.apply_chat_template([{"role": "user", "content": MARKER}], add_generation_prompt=True, tokenize=False)
+        before, after = text.split(MARKER)
+        pre = tok(before, add_special_tokens=False)["input_ids"]
+        mid = tok(prompt, add_special_tokens=False)["input_ids"]
+        post = tok(after, add_special_tokens=False)["input_ids"]
+        ids = torch.tensor([pre + mid + post])
+        a, b = len(pre), len(pre) + len(mid)
+
+        layers = model.model.layers
+        acts, writes = [None] * len(layers), [None] * len(layers)
+
+        def hook(l):
+            def fn(module, inputs, output):
+                acts[l] = inputs[0][0, a:b].float()  # (T, 2560) neuron activations
+                writes[l] = output[0, a:b].float().norm(dim=-1)  # (T,)
+            return fn
+
+        handles = [layer.mlp.down_proj.register_forward_hook(hook(l)) for l, layer in enumerate(layers)]
+        try:
+            with torch.no_grad():
+                model(ids)
+        finally:
+            for h in handles:
+                h.remove()
+
+        A = torch.stack(acts)  # (L, T, N)
+        L, T, N = A.shape
+        layer_token = torch.stack(writes).numpy()  # (L, T)
+        # Compare neurons across layers in units of their layer's typical activation size (late layers run
+        # >10x larger), and ignore whitespace-only tokens, where a few "massive activation" neurons always spike.
+        A = A / A.std(dim=(1, 2), keepdim=True).clamp_min(1e-6)
+        flat = A.permute(1, 0, 2).reshape(T, L * N).clone()  # (T, L*N)
+        blank = torch.tensor([not tok.decode([i]).strip() for i in mid])
+        flat[blank] = float("-inf")
+
+        # Candidate neurons: the strongest few at each token; the running panel ranks within them.
+        cand = torch.unique(flat.topk(min(CANDIDATES_PER_TOKEN, L * N), dim=1).indices.flatten())
+        cvals = flat[:, cand]  # (T, C)
+        cummax, argcum = torch.cummax(cvals, dim=0)
+        labels = [_token_label(tok, i) for i in mid]
+
+        running = []
+        for t in range(T):
+            top = cummax[t].topk(min(5, cand.numel()))
+            running.append([
+                {"layer": int(cand[j]) // N, "neuron": int(cand[j]) % N, "value": float(v),
+                 "token": labels[int(argcum[t, j])]}
+                for v, j in zip(top.values.tolist(), top.indices.tolist()) if v != float("-inf")
+            ])
+
+        peak = cvals.max(dim=0)
+        order = peak.values.argsort(descending=True)[:10]
+        neurons = []
+        for j in order.tolist():
+            col = cvals[:, j]
+            top3 = col.topk(min(3, T)).indices.tolist()
+            neurons.append({
+                "layer": int(cand[j]) // N, "neuron": int(cand[j]) % N, "peak": float(peak.values[j]),
+                "token": labels[int(peak.indices[j])], "top_tokens": [labels[i] for i in top3],
+            })
+        return {
+            "model": MODEL_ID, "prompt": prompt, "tokens": labels, "n_layers": L, "n_neurons": N,
+            "layer_token": layer_token.tolist(), "neurons": neurons, "running": running,
         }
