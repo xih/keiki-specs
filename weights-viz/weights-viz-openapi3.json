@@ -114,7 +114,7 @@
       "post": {
         "operationId": "visualizePromptActivations",
         "summary": "Show how the model's layers and neurons react to each word of a prompt, as a video card",
-        "description": "Inference only. Pass the user's prompt verbatim. Send the returned card_url to the user on its own line so the messaging app shows the video preview.",
+        "description": "Inference only. Pass the user's prompt verbatim. Returns TWO cards: card_url (annotated: labels, words, strongest neurons) and art_card_url (the bare matrix, no text). Send each URL alone in its own bubble so the messaging app shows two video previews. style picks the art render: matrix (default), splatter (paint splats) or glow (bloom + scan line).",
         "requestBody": {
           "required": true,
           "content": {
@@ -130,6 +130,16 @@
                     "minLength": 1,
                     "maxLength": 2000,
                     "description": "The user's prompt, verbatim"
+                  },
+                  "style": {
+                    "type": "string",
+                    "enum": [
+                      "matrix",
+                      "splatter",
+                      "glow"
+                    ],
+                    "default": "matrix",
+                    "description": "Art render style. Use splatter or glow only when the user asks for it."
                   }
                 }
               },
@@ -185,6 +195,16 @@
                     },
                     "seconds": {
                       "type": "number"
+                    },
+                    "art_card_url": {
+                      "type": "string",
+                      "description": "Second link: text-free art video card"
+                    },
+                    "art_video_url": {
+                      "type": "string"
+                    },
+                    "art_style": {
+                      "type": "string"
                     }
                   }
                 }

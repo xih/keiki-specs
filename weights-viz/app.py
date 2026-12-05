@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 DATA = Path(os.environ.get("VIZ_DATA", "/data/runs"))
@@ -19,7 +21,8 @@ TOKEN = os.environ.get("VIZ_TOKEN", "")
 KEEP = 300
 FILES = {
     "card.html": "text/html; charset=utf-8", "report.html": "text/html; charset=utf-8",
-    "weights-10s.mp4": "video/mp4", "activations-10s.mp4": "video/mp4", "frame-last.jpg": "image/jpeg", "result.json": "application/json",
+    "weights-10s.mp4": "video/mp4", "activations-10s.mp4": "video/mp4",
+    "art.html": "text/html; charset=utf-8", "art-10s.mp4": "video/mp4", "art-last.jpg": "image/jpeg", "frame-last.jpg": "image/jpeg", "result.json": "application/json",
 }
 
 app = FastAPI(title="Weights viz")
@@ -27,6 +30,10 @@ app = FastAPI(title="Weights viz")
 
 class VisualizeRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
+
+
+class ActivationsRequest(VisualizeRequest):
+    style: Literal["matrix", "splatter", "glow"] = "matrix"
 
 
 def _card(run_id, r, top):
@@ -158,6 +165,32 @@ def _act_card(run_id, r):
 """
 
 
+def _art_card(run_id, r, style):
+    """Card for the text-free render; tapping it plays the video itself."""
+    base = f"{BASE}/r/{run_id}"
+    short = r["prompt"] if len(r["prompt"]) <= 60 else r["prompt"][:57] + "…"
+    title = f"“{short}” · {style}"
+    desc = f"{len(r['tokens'])} words × 32 layers of SmolLM2-360M, rendered as {style}."
+    e = html.escape
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>{e(title)}</title>
+<meta property="og:title" content="{e(title)}">
+<meta property="og:description" content="{e(desc)}">
+<meta property="og:type" content="video.other">
+<meta property="og:url" content="{base}/art.html">
+<meta property="og:image" content="{base}/art-last.jpg">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="900">
+<meta property="og:video" content="{base}/art-10s.mp4">
+<meta property="og:video:secure_url" content="{base}/art-10s.mp4">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="1200"><meta property="og:video:height" content="900">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="{base}/art-last.jpg">
+<meta http-equiv="refresh" content="0; url={base}/art-10s.mp4">
+</head><body style="background:#020017"></body></html>
+"""
+
+
 def _act_report(run_id, r):
     base = f"{BASE}/r/{run_id}"
     e = html.escape
@@ -198,18 +231,21 @@ compare fairly. Whitespace tokens are skipped because a few outlier neurons alwa
 
 
 @app.post("/v1/activations")
-def activations(req: VisualizeRequest, authorization: str = Header(default="")):
+def activations(req: ActivationsRequest, authorization: str = Header(default="")):
     if not TOKEN or not secrets.compare_digest(authorization, f"Bearer {TOKEN}"):
         raise HTTPException(401, "bad token")
     import pipeline
     import render_activations
+    import render_art
 
     t0 = time.time()
     r = pipeline.run_activations(req.prompt)
     run_id = secrets.token_urlsafe(9)
     out = DATA / run_id
     render_activations.render(r, out)
+    render_art.render(r, out, style=req.style)
     (out / "result.json").write_text(json.dumps(r))
+    (out / "art.html").write_text(_art_card(run_id, r, req.style))
     (out / "card.html").write_text(_act_card(run_id, r))
     (out / "report.html").write_text(_act_report(run_id, r))
     _prune()
@@ -217,6 +253,7 @@ def activations(req: VisualizeRequest, authorization: str = Header(default="")):
     return {
         "card_url": f"{base}/card.html", "video_url": f"{base}/activations-10s.mp4",
         "image_url": f"{base}/frame-last.jpg", "report_url": f"{base}/report.html",
+        "art_card_url": f"{base}/art.html", "art_video_url": f"{base}/art-10s.mp4", "art_style": req.style,
         "tokens": len(r["tokens"]),
         "top_neurons": [{"layer": n["layer"], "neuron": n["neuron"], "word": n["token"],
                          "strength": round(n["peak"], 1)} for n in r["neurons"][:3]],
